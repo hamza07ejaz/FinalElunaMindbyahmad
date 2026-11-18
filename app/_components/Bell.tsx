@@ -47,7 +47,16 @@ function ago(iso: string): string {
   return `${Math.floor(s / 86_400)}d`;
 }
 
-export function Bell({ className = "" }: { className?: string }) {
+/**
+ * `audience` says which bell this is, not who is looking.
+ *
+ * The admin panel passes "admin" and gets the site's operational notifications
+ * alongside its own; the study dashboard leaves it alone and gets only the
+ * student's. An admin is often both people, and while they are using the
+ * dashboard they should see what a student sees. The server checks the role
+ * before honouring "admin", so this prop cannot be used to see more.
+ */
+export function Bell({ className = "", audience = "user" }: { className?: string; audience?: "user" | "admin" }) {
   const [items, setItems] = useState<Note[]>([]);
   const [unread, setUnread] = useState(0);
   const [open, setOpen] = useState(false);
@@ -55,7 +64,7 @@ export function Bell({ className = "" }: { className?: string }) {
 
   const load = useCallback(async () => {
     try {
-      const r = await fetch("/api/notifications", { cache: "no-store" });
+      const r = await fetch(`/api/notifications?audience=${audience}`, { cache: "no-store" });
       if (!r.ok) return;
       const j = await r.json();
       setItems(j.items ?? []);
@@ -63,7 +72,7 @@ export function Bell({ className = "" }: { className?: string }) {
     } catch {
       // The bell is not worth an error message.
     }
-  }, []);
+  }, [audience]);
 
   useEffect(() => {
     void load();
@@ -105,7 +114,7 @@ export function Bell({ className = "" }: { className?: string }) {
     try {
       await fetch("/api/notifications", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(id ? { id } : {}),
+        body: JSON.stringify(id ? { id, audience } : { audience }),
       });
     } catch { void load(); }
   }

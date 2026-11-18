@@ -42,3 +42,7 @@ next-env.d.ts
 
 # allow the committed template
 !.env.example
+
+# scratch directory the render tests create inside the project so the
+# child process resolves react the way the app does
+/.test-run-*

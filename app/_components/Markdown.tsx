@@ -1,5 +1,5 @@
 "use client";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { memo, useEffect, useMemo, useState } from "react";
 
 /**
  * Markdown, without the weight.
@@ -149,10 +149,30 @@ const isHead = (l: string) => /^#{1,4}\s/.test(l);
 const isFence = (l: string) => l.trim().startsWith("```");
 const isQuote = (l: string) => /^\s*>\s?/.test(l);
 const isTableRow = (l: string) => /^\s*\|.*\|\s*$/.test(l);
-const isTableSep = (l: string) => /^\s*\|[\s:-]+\|\s*$/.test(l);
+/**
+ * The `|---|---|` line under a table's header.
+ *
+ * The pipe has to be part of the character class: without it this matched only
+ * a single-column separator, so every real table fell through to the paragraph
+ * branch below — which refuses to consume a table row, and so never advanced.
+ * Three lines of markdown took the whole tab down with it.
+ *
+ * A dash is required as well, so a genuinely empty row (`| | |`) is treated as
+ * the ordinary row it is rather than as a separator.
+ */
+const isTableSep = (l: string) => /^\s*\|[\s|:-]+\|\s*$/.test(l) && l.includes("-");
 const cells = (l: string) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 
-export function Markdown({ text, className = "" }: { text: string; className?: string }) {
+/**
+ * Wrapped in memo, and the parse below in useMemo.
+ *
+ * Every page that shows a generated answer also holds the box the student
+ * types in, so this component re-renders on each keystroke. Parsing a note of
+ * forty thousand characters again costs around 40ms of main thread each time,
+ * for text that has not changed — which is what made typing feel sticky once a
+ * long answer was on screen.
+ */
+export const Markdown = memo(function Markdown({ text, className = "" }: { text: string; className?: string }) {
   /**
    * Fetch a library only if this particular text needs it, and re-render once
    * it lands. `ready` is a counter rather than a boolean so a second library
@@ -170,6 +190,7 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
     return () => { alive = false; };
   }, [needsMath, needsCode]);
 
+  const blocks = useMemo(() => {
   const lines = text.replace(/\r/g, "").split("\n");
   const out: React.ReactNode[] = [];
   let i = 0, key = 0;
@@ -233,10 +254,24 @@ export function Markdown({ text, className = "" }: { text: string; className?: s
     } else if (line.trim() === "") {
       i++;
     } else {
-      const buf: string[] = [];
+      /*
+       * Prose, and the branch everything unrecognised lands in — so it must
+       * always consume the line it was handed.
+       *
+       * It used to begin with an empty buffer and a `while` that would not take
+       * a table row. A line that reached here and was a table row therefore
+       * matched nothing, moved nothing on, and the loop span for ever building
+       * empty paragraphs until the tab ran out of memory. Taking the first line
+       * unconditionally is what makes the parser total: every other branch
+       * above consumes at least one line too, so the loop always ends.
+       */
+      const buf: string[] = [lines[i++]];
       while (i < lines.length && lines[i].trim() !== "" && !isFence(lines[i]) && !isHead(lines[i]) && !isBullet(lines[i]) && !isNum(lines[i]) && !isQuote(lines[i]) && !isTableRow(lines[i])) buf.push(lines[i++]);
       out.push(<p key={key++} className="my-2">{buf.map((t, j) => <React.Fragment key={j}>{j > 0 && <br />}{inline(t, `p${key}${j}`)}</React.Fragment>)}</p>);
     }
   }
-  return <div className={`leading-relaxed text-[0.95rem] text-paper/85 ${className}`}>{out}</div>;
-}
+    return out;
+  }, [text, ready]);
+
+  return <div className={`leading-relaxed text-[0.95rem] text-paper/85 ${className}`}>{blocks}</div>;
+});

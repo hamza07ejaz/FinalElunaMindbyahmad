@@ -126,7 +126,7 @@ export function AdminShell({ email, role, permissions, children }:
               <span className="grid h-5 min-w-5 place-items-center rounded-full bg-lamp px-1.5 text-[0.68rem] font-semibold text-[#07040f]">{waiting}</span>
             </Link>
           )}
-          <Bell />
+          <Bell audience="admin" />
           <span className="chip chip-brand hidden sm:inline-flex">{ROLE_LABEL[role]}</span>
           <Link href="/dashboard"
             className="hidden items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-muted transition-colors hover:bg-white/5 hover:text-paper lg:flex"

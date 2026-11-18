@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AttachButton, AttachedChip, useAttach } from "../../_components/Attach";
 import { Icon } from "../../_components/Icon";
 import { Markdown } from "../../_components/Markdown";
@@ -20,6 +20,10 @@ const SUGGESTIONS = [
   { t: "Check my reasoning", d: "Here's my answer to a stats question — tell me where my logic goes wrong, don't just correct it", icon: "grammar" as const },
 ];
 const uid = () => Math.random().toString(36).slice(2);
+
+/** A stored message, as the history endpoint returns it. */
+type Row = { id: string; role: "user" | "assistant"; content: string; file?: string | null };
+const fromRow = (m: Row): Msg => ({ id: m.id, role: m.role, content: m.content, file: m.file ?? undefined });
 
 /**
  * How long a question may be.
@@ -101,6 +105,10 @@ export default function ChatPage() {
   const stickRef = useRef(true);
   const taRef = useRef<HTMLTextAreaElement>(null);
   const activeRef = useRef<string | null>(null);
+  const olderRef = useRef<{ cursor: string | null; busy: boolean }>({ cursor: null, busy: false });
+  const anchorRef = useRef<number | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [moreAbove, setMoreAbove] = useState(false);
   activeRef.current = activeId;
   // send() is memoised, so the attached file is read through a ref to stay current.
   const fileRef = useRef(attach.file);
@@ -120,9 +128,59 @@ export default function ChatPage() {
       if (!r.ok) return;
       const j = await r.json();
       setActiveId(id);
-      setMessages((j.messages ?? []).map((m: { id: string; role: "user" | "assistant"; content: string; file?: string | null }) => ({ id: m.id, role: m.role, content: m.content, file: m.file ?? undefined })));
+      setMessages((j.messages ?? []).map(fromRow));
+      // Where the next page back starts. Null once the whole conversation is here.
+      olderRef.current = { cursor: j.nextCursor ?? null, busy: false };
+      setMoreAbove(!!j.nextCursor);
       stickRef.current = true;
     } catch { /* offline */ }
+  }, []);
+
+  /**
+   * Fetch the page before the oldest message on screen.
+   *
+   * Called from the scroll handler as the top comes into view, so reading back
+   * through a long conversation feels like scrolling rather than like loading.
+   * The guard lives in a ref, not in state: two scroll events can arrive in the
+   * same frame, and a state update would not have landed before the second one
+   * checked it — which would fetch and prepend the same page twice.
+   */
+  const loadOlder = useCallback(async () => {
+    const el = scrollRef.current;
+    const chatId = activeRef.current;
+    const state = olderRef.current;
+    if (!el || !chatId || state.busy || !state.cursor) return;
+
+    state.busy = true;
+    setLoadingOlder(true);
+    /*
+     * Keep the distance from the bottom, not the offset from the top.
+     *
+     * Messages are being added above what the student is reading, so
+     * scrollHeight grows and a preserved scrollTop would jump them backwards by
+     * exactly the height of the new page. Restored in a layout effect below,
+     * before the browser paints, so there is nothing to see.
+     */
+    anchorRef.current = el.scrollHeight - el.scrollTop;
+
+    try {
+      const r = await fetch(`/api/chats/${chatId}?before=${encodeURIComponent(state.cursor)}`);
+      if (r.ok) {
+        const j = await r.json();
+        const older: Msg[] = (j.messages ?? []).map(fromRow);
+        olderRef.current.cursor = j.nextCursor ?? null;
+        setMoreAbove(!!j.nextCursor);
+        if (older.length) setMessages((m) => [...older, ...m]);
+        else anchorRef.current = null;
+      } else {
+        anchorRef.current = null;
+      }
+    } catch {
+      anchorRef.current = null;
+    } finally {
+      olderRef.current.busy = false;
+      setLoadingOlder(false);
+    }
   }, []);
 
   const send = useCallback(async (raw: string) => {
@@ -269,14 +327,30 @@ export default function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
+  /**
+   * Two jobs, and the order matters.
+   *
+   * If a page of older messages has just been added, the view is put back
+   * where the student was reading. Otherwise, if they were already at the
+   * bottom, it follows the newest message down. A layout effect rather than an
+   * effect: this runs before the browser paints, so neither case flickers.
+   */
+  useLayoutEffect(() => {
     const el = scrollRef.current;
-    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    if (anchorRef.current != null) {
+      el.scrollTop = el.scrollHeight - anchorRef.current;
+      anchorRef.current = null;
+      return;
+    }
+    if (stickRef.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
   function newChat() {
     abortRef.current?.abort();
     setActiveId(null); setMessages([]); setStreaming(false); setListOpen(false);
+    olderRef.current = { cursor: null, busy: false };
+    setMoreAbove(false);
     taRef.current?.focus();
   }
   async function removeChat(id: string) {
@@ -310,7 +384,17 @@ export default function ChatPage() {
           <button type="button" onClick={newChat} className="btn btn-ghost btn-sm"><Icon name="plus" size={15} /> New</button>
         </div>
 
-        <div ref={scrollRef} onScroll={(e) => { const el = e.currentTarget; stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }} className="flex-1 overflow-y-auto">
+        <div
+          ref={scrollRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            // Fetched before the top is reached, so the next page is usually
+            // already in place by the time the student gets there.
+            if (el.scrollTop < 400) void loadOlder();
+          }}
+          className="flex-1 overflow-y-auto"
+        >
           <div className="mx-auto w-full max-w-3xl px-4 py-6">
             {empty ? (
               <div className="page-enter pt-6 text-center sm:pt-14">
@@ -334,6 +418,12 @@ export default function ChatPage() {
                 aria-relevant="additions text"
                 aria-label="Conversation"
               >
+                {/* Earlier messages arrive as the student scrolls back to them. */}
+                {(loadingOlder || moreAbove) && (
+                  <div className="pb-4 text-center text-xs text-muted" role="status">
+                    {loadingOlder ? <><span className="spinner" /> Loading earlier messages…</> : "Scroll up for earlier messages"}
+                  </div>
+                )}
                 {messages.map((m, idx) => {
                   const last = idx === messages.length - 1;
                   return m.role === "user"

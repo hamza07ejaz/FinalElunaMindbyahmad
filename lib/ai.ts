@@ -616,30 +616,44 @@ function patchForCompat(c: OpenAI, baseUrl: string, model: string) {
 
     applyQuirks(p, key);
 
-    try {
-      return await original(p, options);
-    } catch (err) {
-      const status = (err as { status?: number })?.status;
+    /*
+     * Ask, and keep asking, until nothing new is learned.
+     *
+     * The provider names one unwanted parameter per refusal, so a model that
+     * dislikes two of them refuses the corrected request as well. Retrying
+     * once was not enough: a model wanting `max_completion_tokens` *and*
+     * refusing a custom `temperature` had its second refusal escape
+     * uncaught — so every request failed, and the second quirk was never
+     * written down to prevent the next one.
+     *
+     * The loop is finite by construction: each pass either records a quirk
+     * that is not yet known (there are only a handful, and the guard below
+     * rejects repeats) or drops the thinking switch, which can only happen
+     * once. The cost of learning a model stays a few failed requests, ever.
+     */
+    let attempt = p;
+    for (;;) {
+      try {
+        return await original(attempt, options);
+      } catch (err) {
+        const status = (err as { status?: number })?.status;
 
-      /*
-       * The provider has told us which parameter it dislikes. Write it down
-       * and send the request again — once. From then on every call to this
-       * model is shaped correctly on the first attempt, so the cost of
-       * learning is one failed request per model, ever.
-       */
-      const quirk = quirkFromError(err);
-      if (quirk && !quirks.get(key)?.has(quirk)) {
-        noteQuirk(key, quirk);
-        console.error(`${p.model ?? model} rejected a parameter (${quirk}); adjusting and retrying.`);
-        return await original(applyQuirks({ ...p }, key), options);
-      }
+        const quirk = quirkFromError(err);
+        if (quirk && !quirks.get(key)?.has(quirk)) {
+          noteQuirk(key, quirk);
+          console.error(`${attempt.model ?? model} rejected a parameter (${quirk}); adjusting and retrying.`);
+          attempt = applyQuirks({ ...attempt }, key);
+          continue;
+        }
 
-      if (p.reasoning_effort !== undefined && (status === 400 || status === 404 || status === 422)) {
-        // This provider does not take the thinking switch. Send it without.
-        const { reasoning_effort, ...rest } = p;
-        return await original(rest, options);
+        if (attempt.reasoning_effort !== undefined && (status === 400 || status === 404 || status === 422)) {
+          // This provider does not take the thinking switch. Send it without.
+          const { reasoning_effort, ...rest } = attempt;
+          attempt = rest;
+          continue;
+        }
+        throw err;
       }
-      throw err;
     }
   };
 }
