@@ -50,6 +50,16 @@ export async function generateMetadata(): Promise<Metadata> {
       template: `%s · ${branding.siteName}`,
     },
     description: branding.tagline,
+    /*
+     * The RSS feed, announced in the document head.
+     *
+     * This is how a reader's extension or an aggregator discovers the feed
+     * without being told the address: it looks for exactly this link on
+     * whatever page it was given.
+     */
+    alternates: {
+      types: { "application/rss+xml": [{ url: "/blog/feed.xml", title: `${branding.siteName} blog` }] },
+    },
     applicationName: branding.siteName,
     keywords: ["AI tutor", "study notes", "flashcards", "exam revision", "lecture transcription", "study planner"],
     authors: [{ name: branding.siteName }],

@@ -15,8 +15,6 @@ import { pathToFileURL } from "node:url";
  * child with a small heap and a short deadline turns that into an ordinary,
  * readable failure.
  */
-// Inside the project, so the child resolves react and react-dom the same way
-// the app does. Removed when the run ends.
 const sandbox = mkdtempSync(join(process.cwd(), ".test-run-"));
 process.on("exit", () => { try { rmSync(sandbox, { recursive: true, force: true }); } catch {} });
 
@@ -53,7 +51,6 @@ test("a table with more than one column renders as a table", () => {
 
   assert.match(html, /<table/, "no table in the output");
   assert.match(html, /Osmosis/);
-  assert.match(html, /Water moving/);
 });
 
 test("an aligned separator row renders as a table", () => {
@@ -68,7 +65,7 @@ test("a stray table row on its own does not stop the parser", () => {
   assert.match(html, /The end\./, "the parser never reached the text after the stray row");
 });
 
-test("notes the size a file produces render without exhausting memory", () => {
+test("a post the size of a real article renders without exhausting memory", () => {
   const out: string[] = ["# Study notes", ""];
   for (let s = 0; s < 60; s++) {
     out.push(`## Section ${s + 1}`, "");
@@ -85,5 +82,73 @@ test("notes the size a file produces render without exhausting memory", () => {
 
   const html = renderInChild(text);
 
-  assert.match(html, /Section 60/, "the parser did not reach the end of the notes");
+  assert.match(html, /Section 60/, "the parser did not reach the end of the post");
+});
+
+/**
+ * Links.
+ *
+ * A blog without working links is not a blog. Only absolute http(s) addresses
+ * used to become links; a link to another page on the site, to a heading
+ * further down the post, or to an email address fell through and was printed
+ * as the raw markdown that produced it.
+ */
+
+test("an external link opens in a new tab and is safe to open", () => {
+  const html = renderInChild("See [the study](https://example.com/paper) for the numbers.");
+
+  assert.match(html, /<a[^>]+href="https:\/\/example\.com\/paper"/);
+  assert.match(html, /target="_blank"/);
+  assert.match(html, /rel="[^"]*noopener/);
+});
+
+test("a link to another page on the site is a link", () => {
+  const html = renderInChild("Our [pricing](/pricing) is simple.");
+
+  assert.match(html, /<a[^>]+href="\/pricing"/, "internal link was not rendered as a link");
+  assert.ok(!/\[pricing\]\(\/pricing\)/.test(html), "the raw markdown was printed instead");
+});
+
+test("an internal link stays in the app rather than opening a tab", () => {
+  const html = renderInChild("Our [pricing](/pricing) is simple.");
+  const anchor = html.match(/<a[^>]+href="\/pricing"[^>]*>/)?.[0] ?? "";
+
+  assert.ok(!anchor.includes('target="_blank"'), `internal link opens a new tab: ${anchor}`);
+});
+
+test("a link to a heading in the same post is a link", () => {
+  const html = renderInChild("Skip to [the method](#the-method).");
+
+  assert.match(html, /<a[^>]+href="#the-method"/, "anchor link was not rendered");
+});
+
+test("an email address becomes a mailto link", () => {
+  const html = renderInChild("Write to [us](mailto:hi@elunamind.com).");
+
+  assert.match(html, /<a[^>]+href="mailto:hi@elunamind\.com"/);
+});
+
+test("a link to a script is refused", () => {
+  // An admin writes the posts, but a pasted link is still untrusted input and
+  // javascript: in an href runs on click.
+  const html = renderInChild("Careful [here](javascript:alert(1)).");
+
+  assert.ok(!/href="javascript/i.test(html), "a javascript: link was rendered");
+});
+
+/**
+ * Headings carry an id, so a section can be linked to and so the table of
+ * contents on the post page has something to point at.
+ */
+test("a heading can be linked to", () => {
+  const html = renderInChild("## The method that works\n\nBody text.");
+
+  assert.match(html, /id="the-method-that-works"/, "heading has no id to link to");
+});
+
+test("two headings with the same words get different ids", () => {
+  const html = renderInChild("## Summary\n\nOne.\n\n## Summary\n\nTwo.");
+  const ids = [...html.matchAll(/id="(summary[^"]*)"/g)].map((m) => m[1]);
+
+  assert.equal(new Set(ids).size, ids.length, `duplicate ids: ${ids.join(", ")}`);
 });

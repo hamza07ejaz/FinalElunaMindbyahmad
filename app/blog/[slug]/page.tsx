@@ -6,6 +6,10 @@ import { supabaseAdmin } from "../../../lib/supabase/admin";
 import { getSettings } from "../../../lib/settings";
 import { siteUrl } from "../../../lib/site";
 import { COVER_SIZES, metaFor } from "../../../lib/blog";
+import { readingTime, tableOfContents } from "../../../lib/toc";
+import { neighbours, relatedPosts } from "../../../lib/blog-queries";
+import { Toc } from "../../_components/Toc";
+import { PostCard } from "../../_components/PostCard";
 import { JsonLd, blogPosting } from "../../_components/JsonLd";
 import { Markdown } from "../../_components/Markdown";
 import { SiteNav } from "../../_components/landing/SiteNav";
@@ -121,6 +125,18 @@ export default async function BlogPost({ params }: Props) {
   const schema = blogPosting(siteUrl(), branding.siteName, post);
   const coverAlt = post.cover_alt || post.title;
 
+  // Built from the post's own headings, and matching the ids the renderer puts
+  // on them. Both come from headingId, so the list cannot point at nothing.
+  const headings = tableOfContents(post.content);
+  const minutes = readingTime(post.content);
+
+  // Fetched together: neither depends on the other, and both are optional
+  // furniture around an article that has already been loaded.
+  const [related, { newer, older }] = await Promise.all([
+    relatedPosts(post.slug, post.tags),
+    neighbours(post.published_at),
+  ]);
+
   return (
     <div className="relative">
       <JsonLd data={schema} />
@@ -136,6 +152,7 @@ export default async function BlogPost({ params }: Props) {
                 {new Date(post.published_at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}
               </time>
             )}
+            <span>{minutes} min read</span>
           </p>
 
           {post.cover_url && (
@@ -166,12 +183,61 @@ export default async function BlogPost({ params }: Props) {
             </div>
           )}
 
+          {/*
+            * The contents list, above the article on a narrow screen and
+            * floated beside it on a wide one. Drawn once rather than twice:
+            * two copies would mean two elements with the same ids and
+            * duplicate landmarks for a screen reader.
+            */}
+          {headings.length >= 3 && (
+            <div className="mt-10 rounded-2xl border border-white/10 bg-white/[0.02] p-5 xl:fixed xl:left-[max(1.5rem,calc(50%-34rem))] xl:top-36 xl:mt-0 xl:max-h-[70vh] xl:w-56 xl:overflow-y-auto xl:border-0 xl:bg-transparent xl:p-0">
+              <Toc headings={headings} />
+            </div>
+          )}
+
           <div className="mt-10"><Markdown text={post.content} /></div>
+
           {(post.tags ?? []).length > 0 && (
-            <p className="mt-10 flex flex-wrap gap-2">{(post.tags ?? []).map((t) => <span key={t} className="chip">{t}</span>)}</p>
+            <p className="mt-10 flex flex-wrap gap-2">
+              {/* Tags link to their archive: a reader who liked this post is
+                  most likely to want more of the same subject. */}
+              {(post.tags ?? []).map((t) => (
+                <Link key={t} href={`/blog/tag/${encodeURIComponent(t)}`} className="chip transition-colors hover:text-paper">
+                  {t}
+                </Link>
+              ))}
+            </p>
+          )}
+
+          {(newer || older) && (
+            <nav aria-label="More posts" className="mt-12 grid gap-3 border-t border-white/10 pt-8 sm:grid-cols-2">
+              {older ? (
+                <Link href={`/blog/${older.slug}`} className="group rounded-xl border border-white/10 p-4 transition-colors hover:border-violet-400/40">
+                  <span className="text-xs text-muted">← Older</span>
+                  <span className="mt-1 block text-sm text-paper transition-colors group-hover:text-lamp">{older.title}</span>
+                </Link>
+              ) : <span />}
+              {newer && (
+                <Link href={`/blog/${newer.slug}`} className="group rounded-xl border border-white/10 p-4 text-right transition-colors hover:border-violet-400/40 sm:col-start-2">
+                  <span className="text-xs text-muted">Newer →</span>
+                  <span className="mt-1 block text-sm text-paper transition-colors group-hover:text-lamp">{newer.title}</span>
+                </Link>
+              )}
+            </nav>
           )}
         </div>
       </article>
+
+      {related.length > 0 && (
+        <section className="px-4 pb-20 sm:px-6" aria-labelledby="read-next">
+          <div className="mx-auto max-w-5xl">
+            <h2 id="read-next" className="text-2xl">Read next</h2>
+            <ul className="mt-6 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
+              {related.map((p) => <li key={p.slug} className="h-full"><PostCard post={p} /></li>)}
+            </ul>
+          </div>
+        </section>
+      )}
 
       <section className="px-4 pb-24 sm:px-6">
         <div className="mx-auto max-w-2xl rounded-2xl border border-violet-400/25 p-8 text-center"

@@ -40,7 +40,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/login`, lastModified: now, changeFrequency: "yearly", priority: 0.3 },
   ];
 
-  const [posts, pages] = await Promise.all([
+  const [posts, tags, pages] = await Promise.all([
     read(async () => {
       const { data } = await supabaseAdmin()
         .from("blog_posts").select("slug,updated_at,published_at")
@@ -50,6 +50,36 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
         lastModified: new Date((p.updated_at as string) ?? (p.published_at as string) ?? now),
         changeFrequency: "yearly",
         priority: 0.6,
+      }));
+    }),
+
+    /*
+     * One entry per tag that is actually used.
+     *
+     * Built from the posts rather than from a list of tags, so a tag archive
+     * is only listed while it has something on it — an archive with no posts
+     * is a 404 by design, and listing 404s is what makes Google stop trusting
+     * a sitemap.
+     */
+    read(async () => {
+      const { data } = await supabaseAdmin()
+        .from("blog_posts").select("tags,updated_at,published_at")
+        .eq("status", "published").limit(500);
+
+      const freshest = new Map<string, Date>();
+      for (const row of data ?? []) {
+        const when = new Date((row.updated_at as string) ?? (row.published_at as string) ?? now);
+        for (const tag of ((row.tags as string[]) ?? [])) {
+          const seen = freshest.get(tag);
+          if (!seen || when > seen) freshest.set(tag, when);
+        }
+      }
+
+      return [...freshest].map(([tag, when]): Entry => ({
+        url: `${base}/blog/tag/${encodeURIComponent(tag)}`,
+        lastModified: when,
+        changeFrequency: "weekly",
+        priority: 0.4,
       }));
     }),
     read(async () => {
@@ -65,7 +95,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   // A page could be listed twice if a legal page shares a slug with a fixed one.
   const seen = new Set<string>();
-  return [...fixed, ...posts, ...pages].filter((e) => !seen.has(e.url) && seen.add(e.url));
+  return [...fixed, ...posts, ...tags, ...pages].filter((e) => !seen.has(e.url) && seen.add(e.url));
 }
 
 async function read(fn: () => Promise<Entry[]>): Promise<Entry[]> {

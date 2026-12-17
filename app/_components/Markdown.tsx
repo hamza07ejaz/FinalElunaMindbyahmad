@@ -1,5 +1,7 @@
 "use client";
 import React, { memo, useEffect, useMemo, useState } from "react";
+import { classifyHref } from "../../lib/links";
+import { headingId } from "../../lib/toc";
 
 /**
  * Markdown, without the weight.
@@ -104,8 +106,39 @@ function inline(text: string, k: string): React.ReactNode[] {
     if (p.startsWith("*") && p.endsWith("*") && p.length > 2)
       return out.push(<em key={key}>{p.slice(1, -1)}</em>);
     const link = p.match(/^\[([^\]]+)\]\(([^)\s]+)\)$/);
-    if (link && /^https?:\/\//i.test(link[2]))
-      return out.push(<a key={key} href={link[2]} target="_blank" rel="noopener noreferrer" className="text-lamp underline underline-offset-2">{link[1]}</a>);
+    if (link) {
+      /*
+       * Every kind of link, not just absolute ones.
+       *
+       * Only http(s) addresses used to become links, so a link to another page
+       * on the site, to a heading further down the post, or to an email
+       * address was printed as the raw markdown that produced it. Internal
+       * links are the most valuable kind a blog has — both for a reader and
+       * for getting a new post found — so they were the ones that mattered
+       * most and the ones that silently did not work.
+       */
+      const to = classifyHref(link[2]);
+      const style = "text-lamp underline underline-offset-2 hover:text-paper";
+
+      // An address that runs code on click is dropped, and only its text kept:
+      // the sentence still reads, and nothing is clickable.
+      if (to.kind === "unsafe") return out.push(<React.Fragment key={key}>{link[1]}</React.Fragment>);
+
+      return out.push(
+        <a
+          key={key}
+          href={to.href}
+          className={style}
+          {...(to.newTab
+            // noreferrer as well as noopener: an external site has no need to
+            // be told which post sent the reader.
+            ? { target: "_blank", rel: "noopener noreferrer" }
+            : {})}
+        >
+          {link[1]}
+        </a>,
+      );
+    }
     out.push(<React.Fragment key={key}>{p}</React.Fragment>);
   });
   return out;
@@ -194,6 +227,10 @@ export const Markdown = memo(function Markdown({ text, className = "" }: { text:
   const lines = text.replace(/\r/g, "").split("\n");
   const out: React.ReactNode[] = [];
   let i = 0, key = 0;
+  // Heading ids already handed out in this document, so a post with two
+  // sections called "Summary" does not produce two elements with one id —
+  // which would send every link to the first of them.
+  const used = new Set<string>();
 
   while (i < lines.length) {
     const line = lines[i];
@@ -234,7 +271,27 @@ export const Markdown = memo(function Markdown({ text, className = "" }: { text:
       const cls = level <= 1 ? "mt-5 mb-2 font-display text-xl text-paper"
         : level === 2 ? "mt-5 mb-2 font-display text-lg text-paper"
         : "mt-4 mb-1.5 font-display text-base text-lamp";
-      out.push(<div key={key++} className={cls}>{inline(content, `h${key}`)}</div>);
+
+      /*
+       * A real heading element, with an address of its own.
+       *
+       * These were plain <div>s, which means a post had no document outline at
+       * all: nothing for a screen reader to jump between, nothing for a
+       * contents list to point at, and nothing for a search engine to read as
+       * structure. The page supplies its own <h1> (the post title), so the
+       * markdown levels start at <h2> and a post cannot produce a second one.
+       *
+       * The id is scoll-margin-aware because the site has a fixed header: an
+       * anchor jump would otherwise land with the heading hidden underneath it.
+       */
+      const Tag = (["h2", "h3", "h4", "h5"][Math.min(level, 4) - 1] ?? "h4") as "h2" | "h3" | "h4" | "h5";
+      const id = headingId(content, used);
+
+      out.push(
+        <Tag key={key++} id={id} className={`scroll-mt-28 ${cls}`}>
+          {inline(content, `h${key}`)}
+        </Tag>,
+      );
       i++;
     } else if (isQuote(line)) {
       const buf: string[] = [];

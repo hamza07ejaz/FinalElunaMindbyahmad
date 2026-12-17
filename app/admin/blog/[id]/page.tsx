@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { use, useEffect, useState } from "react";
+import { use, useEffect, useRef, useState } from "react";
 import { Icon } from "../../../_components/Icon";
 import { Markdown } from "../../../_components/Markdown";
 import { Card, Field, Loading, Page, Pill, useToast } from "../../ui";
@@ -36,7 +36,50 @@ export default function BlogEditor({ params }: { params: Promise<{ id: string }>
   const [preview, setPreview] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
   const { toast, toastNode } = useToast();
+
+  /**
+   * Wrap whatever is selected in the body with a piece of markdown.
+   *
+   * Works on the selection rather than appending at the end, and puts the
+   * cursor where the next thing to type goes — inside the brackets of a new
+   * link, or after the inserted text. Writing markdown by hand is fine until
+   * it is a link, which is the one construct that silently renders as its own
+   * source when it is slightly wrong.
+   */
+  function wrapSelection(kind: "link" | "bold" | "heading") {
+    const el = bodyRef.current;
+    if (!el) return;
+
+    const { selectionStart: from, selectionEnd: to } = el;
+    const chosen = el.value.slice(from, to);
+
+    let inserted: string;
+    let caret: number;
+    if (kind === "link") {
+      inserted = `[${chosen || "link text"}](/)`;
+      // Just after the opening bracket of the address, ready for the URL.
+      caret = from + inserted.length - 1;
+    } else if (kind === "bold") {
+      inserted = `**${chosen || "bold text"}**`;
+      caret = from + inserted.length;
+    } else {
+      // A heading only makes sense at the start of its own line.
+      const atLineStart = from === 0 || el.value[from - 1] === "\n";
+      inserted = `${atLineStart ? "" : "\n\n"}## ${chosen || "Heading"}`;
+      caret = from + inserted.length;
+    }
+
+    const next = el.value.slice(0, from) + inserted + el.value.slice(to);
+    edit({ content: next });
+
+    // After React has written the new value back into the textarea.
+    requestAnimationFrame(() => {
+      el.focus();
+      el.setSelectionRange(caret, caret);
+    });
+  }
 
   /**
    * Send a chosen picture to storage and keep the URL it comes back with.
@@ -148,9 +191,31 @@ export default function BlogEditor({ params }: { params: Promise<{ id: string }>
             <div className="space-y-4">
               <Field label="Title"><input className="input !text-lg" value={p.title} onChange={(e) => edit({ title: e.target.value })} /></Field>
               <Field label="Excerpt" hint="shown on the blog list"><textarea className="input !min-h-0" rows={2} value={p.excerpt ?? ""} onChange={(e) => edit({ excerpt: e.target.value })} /></Field>
-              <Field label="Body" hint="Markdown: # heading, **bold**, - list">
-                <textarea className="input font-mono !text-[0.85rem]" rows={20} value={p.content} onChange={(e) => edit({ content: e.target.value })}
-                  placeholder={"## How to study for finals\n\nStart with **active recall**:\n\n- Close the book\n- Write what you remember"} />
+              <Field label="Body" hint="Markdown: ## heading, **bold**, - list, [text](/page)">
+                {/*
+                  * A link button, because the markdown for a link is the one
+                  * piece of syntax people reliably get wrong, and a link
+                  * written wrongly renders as its own source text.
+                  */}
+                <div className="mb-2 flex flex-wrap gap-2">
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => wrapSelection("link")}>
+                    <Icon name="globe" size={13} /> Link
+                  </button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => wrapSelection("bold")}>Bold</button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => wrapSelection("heading")}>Heading</button>
+                </div>
+                <textarea
+                  ref={bodyRef}
+                  className="input font-mono !text-[0.85rem]"
+                  rows={20}
+                  value={p.content}
+                  onChange={(e) => edit({ content: e.target.value })}
+                  placeholder={"## How to study for finals\n\nStart with **active recall**:\n\n- Close the book\n- Write what you remember\n\nSee our [pricing](/pricing) or [the study](https://example.com)."}
+                />
+                <p className="mt-2 text-xs text-muted">
+                  Links: <code>[text](/pricing)</code> for a page on this site, <code>[text](#heading)</code> to jump
+                  within the post, <code>[text](https://…)</code> for elsewhere.
+                </p>
               </Field>
             </div>
           )}
