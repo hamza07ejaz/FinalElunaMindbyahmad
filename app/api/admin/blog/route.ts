@@ -2,11 +2,18 @@ import { NextResponse } from "next/server";
 import { supabaseAdmin } from "../../../../lib/supabase/admin";
 import { logAdmin } from "../../../../lib/auth";
 import { adminOrFail, body, str } from "../_helpers";
+import { slugify } from "../../../../lib/blog";
 
 export const dynamic = "force-dynamic";
 
-const slugify = (s: string) =>
-  s.toLowerCase().normalize("NFKD").replace(/[^a-z0-9\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 70) || "post";
+/*
+ * The slug rule lives in lib/blog.ts.
+ *
+ * There were two copies of it in this codebase and both were wrong: the one
+ * that used to be here cut titles mid-word, leaving a trailing hyphen, and
+ * turned "Exams - revision" into "exams---revision" because the hyphen was
+ * allowed through and the spaces either side each became one too.
+ */
 
 export async function GET(req: Request) {
   const gate = await adminOrFail(req, "blog");
@@ -51,6 +58,12 @@ export async function POST(req: Request) {
     console.error("blog create failed:", error.message);
     return NextResponse.json({ error: "Could not create the post." }, { status: 500 });
   }
+
+  // Record the address from the start, so the first rename has something to
+  // redirect from even if the post was published in between.
+  const { error: trail } = await db.from("blog_post_slugs")
+    .upsert({ slug: data.slug, post_id: data.id }, { onConflict: "slug" });
+  if (trail) console.error("blog slug history not recorded:", trail.message);
 
   await logAdmin(gate.admin, "blog.create", data.slug, { title });
   return NextResponse.json({ ok: true, post: data });

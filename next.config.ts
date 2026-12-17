@@ -148,6 +148,36 @@ const nextConfig: NextConfig = {
    */
   serverExternalPackages: ["pdf-parse", "pdfjs-dist", "@napi-rs/canvas"],
 
+  /**
+   * Where blog cover images may be fetched from, so next/image can resize them.
+   *
+   * next/image refuses a remote host it has not been told about — an open
+   * image endpoint would otherwise let anyone resize anything through this
+   * site and bill the traffic to it. Covers are uploaded to a public Supabase
+   * bucket, so that host has to be listed here or every cover fails to render
+   * with "hostname is not configured", on the deployed site only.
+   *
+   * The wildcard covers whichever project the deployment points at, including
+   * previews on a different Supabase project, and the path narrows it to the
+   * public object route so a signed or private URL is never proxied.
+   *
+   * This is what makes covers adaptive without Supabase's own image
+   * transformations, which are a Pro-plan feature; here the host does the
+   * resizing and any Supabase plan works.
+   */
+  images: {
+    remotePatterns: [
+      { protocol: "https", hostname: "*.supabase.co", pathname: "/storage/v1/object/public/**" },
+      { protocol: "https", hostname: "*.supabase.in", pathname: "/storage/v1/object/public/**" },
+    ],
+    // Modern formats first; both are far smaller than the JPEG most covers
+    // arrive as, and the browser is asked which it takes.
+    formats: ["image/avif", "image/webp"],
+    // A cover is never drawn wider than the article column, so there is no
+    // reason to keep generating 2048 and 3840 variants of every one.
+    deviceSizes: [640, 750, 828, 1080, 1200, 1920],
+  },
+
   /*
    * And make sure the binary is actually in the deployment.
    *

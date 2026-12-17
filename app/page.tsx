@@ -9,6 +9,7 @@ import { PricingCards } from "./_components/landing/PricingCards";
 import { Faq } from "./_components/landing/Faq";
 import { Demo } from "./_components/landing/Demo";
 import { Footer } from "./_components/landing/Footer";
+import { LatestPosts } from "./_components/landing/LatestPosts";
 import { SiteBot } from "./_components/landing/SiteBot";
 
 /**
@@ -33,7 +34,7 @@ export const revalidate = 60;
 export const metadata: Metadata = { alternates: { canonical: "/" } };
 
 export default async function Landing() {
-  const { site, branding } = await getSettings();
+  const { site, branding, flags } = await getSettings();
   const { show } = site;
 
   // Only mark up the FAQ when the FAQ is actually on the page — claiming
@@ -92,6 +93,19 @@ export default async function Landing() {
                 <Faq items={site.faq.items} />
               </div>
             </section>
+          </>
+        )}
+
+        {/*
+          * Below the FAQ and above the closing call to action: a reader who has
+          * got this far and still has not signed up is the one most likely to
+          * want to read rather than be sold to. Hidden entirely with the blog
+          * flag, and renders nothing until something is published.
+          */}
+        {flags.blogEnabled && (
+          <>
+            <Seam />
+            <LatestPosts />
           </>
         )}
 

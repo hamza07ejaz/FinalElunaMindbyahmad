@@ -81,7 +81,10 @@ export function faqPage(items: { q: string; a: string }[]): Json | null {
 export function blogPosting(
   base: string,
   siteName: string,
-  post: { slug: string; title: string; excerpt?: string | null; cover_url?: string | null; published_at?: string | null; updated_at?: string | null },
+  post: {
+    slug: string; title: string; excerpt?: string | null; meta_description?: string | null;
+    cover_url?: string | null; published_at?: string | null; updated_at?: string | null;
+  },
 ): Json[] {
   const url = `${base}/blog/${post.slug}`;
   return [
@@ -89,7 +92,9 @@ export function blogPosting(
       "@type": "BlogPosting",
       "@id": `${url}#article`,
       headline: post.title.slice(0, 110),   // Google ignores a longer headline
-      description: post.excerpt || undefined,
+      // The description written for search comes first, so the structured data
+      // and the meta tag say the same thing rather than contradicting.
+      description: post.meta_description || post.excerpt || undefined,
       image: post.cover_url || `${base}/opengraph-image`,
       datePublished: post.published_at || undefined,
       dateModified: post.updated_at || post.published_at || undefined,

@@ -52,7 +52,6 @@ export async function load(url, context, next) {
         target: ts.ScriptTarget.ES2022,
         module: ts.ModuleKind.ESNext,
         jsx: ts.JsxEmit.ReactJSX,
-        // Keeps `import type` and erased imports from becoming runtime requires.
         verbatimModuleSyntax: false,
         esModuleInterop: true,
       },
